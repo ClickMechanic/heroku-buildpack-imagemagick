@@ -10,34 +10,67 @@ BUILD_DIR=$1
 CACHE_DIR=$2
 VENDOR_DIR="$BUILD_DIR/vendor"
 INSTALL_DIR="$VENDOR_DIR/imagemagick"
-IMAGE_MAGICK_VERSION="${IMAGE_MAGICK_VERSION:-7.0.5-10}"
+DEFAULT_IMAGE_MAGICK_VERSION="7.0.5-10"
+# SHA-256 of ImageMagick-7.0.5-10.tar.xz as published in
+# https://download.imagemagick.org/archive/releases/digest.rdf
+DEFAULT_IMAGE_MAGICK_SHA256="0058fcde533986334458a5c99600b1b9633182dd9562cbad4ba618c5ccf2a28f"
+IMAGE_MAGICK_VERSION="${IMAGE_MAGICK_VERSION:-$DEFAULT_IMAGE_MAGICK_VERSION}"
 CACHE_FILE="$CACHE_DIR/imagemagick-$IMAGE_MAGICK_VERSION.tar.gz"
 
 if [ ! -f $CACHE_FILE ]; then
   # install imagemagick
+  if [ -n "$IMAGE_MAGICK_SHA256" ]; then
+    EXPECTED_SHA256="$IMAGE_MAGICK_SHA256"
+  elif [ "$IMAGE_MAGICK_VERSION" = "$DEFAULT_IMAGE_MAGICK_VERSION" ]; then
+    EXPECTED_SHA256="$DEFAULT_IMAGE_MAGICK_SHA256"
+  else
+    echo "Error: IMAGE_MAGICK_SHA256 must be set to the published SHA-256 of ImageMagick $IMAGE_MAGICK_VERSION" | indent
+    exit 1
+  fi
+  EXPECTED_SHA256=$(echo "$EXPECTED_SHA256" | tr 'A-F' 'a-f')
+  if ! echo "$EXPECTED_SHA256" | grep -qE '^[0-9a-f]{64}$'; then
+    echo "Error: IMAGE_MAGICK_SHA256 is not a SHA-256 hex digest" | indent
+    exit 1
+  fi
+
   IMAGE_MAGICK_FILE="ImageMagick-$IMAGE_MAGICK_VERSION.tar.xz"
   IMAGE_MAGICK_DIR="ImageMagick-$IMAGE_MAGICK_VERSION"
   IMAGE_MAGICK_URL="https://www.imagemagick.org/download/releases/$IMAGE_MAGICK_FILE"
 
-  echo "-----> Downloading ImageMagick from $IMAGE_MAGICK_URL"
-  wget $IMAGE_MAGICK_URL -P $BUILD_DIR | indent
+  # Download, verify and build inside a fresh directory so that a file of the
+  # same name in the app source can never stand in for the verified archive.
+  WORK_DIR=$(mktemp -d) || exit 1
+  trap 'rm -rf "$WORK_DIR"' EXIT
+  ARCHIVE="$WORK_DIR/$IMAGE_MAGICK_FILE"
 
-  echo "-----> Extracting ImageMagick from $BUILD_DIR/$IMAGE_MAGICK_FILE"
-  if [ ! -f $BUILD_DIR/$IMAGE_MAGICK_FILE ]; then
+  echo "-----> Downloading ImageMagick from $IMAGE_MAGICK_URL"
+  if ! wget -q -O "$ARCHIVE" "$IMAGE_MAGICK_URL"; then
     echo "Error: Unable to download ImageMagick" | indent
-    ls $BUILD_DIR | indent
-    exit 1;
+    exit 1
   fi
-  tar xvf $BUILD_DIR/$IMAGE_MAGICK_FILE | indent
+
+  echo "-----> Verifying ImageMagick checksum"
+  ACTUAL_SHA256=$(sha256sum "$ARCHIVE" | awk '{print $1}')
+  if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+    echo "Error: SHA-256 mismatch for $IMAGE_MAGICK_FILE (expected $EXPECTED_SHA256, got $ACTUAL_SHA256)" | indent
+    exit 1
+  fi
+
+  echo "-----> Extracting ImageMagick from $ARCHIVE"
+  if ! tar xf "$ARCHIVE" -C "$WORK_DIR"; then
+    echo "Error: Unable to extract ImageMagick" | indent
+    exit 1
+  fi
+  rm -f "$ARCHIVE"
 
   echo "-----> Building ImageMagick"
-  cd $IMAGE_MAGICK_DIR
+  cd "$WORK_DIR/$IMAGE_MAGICK_DIR" || exit 1
   export CPPFLAGS="-I$INSTALL_DIR/include"
   export LDFLAGS="-L$INSTALL_DIR/lib"
-  ./configure --prefix=$INSTALL_DIR
-  make && make install
-  cd ..
-  rm -rf $IMAGE_MAGICK_DIR
+  ./configure --prefix=$INSTALL_DIR || exit 1
+  make && make install || exit 1
+  cd "$BUILD_DIR"
+  rm -rf "$WORK_DIR"
 
   # cache for future deploys
   echo "-----> Caching ImageMagick installation"
