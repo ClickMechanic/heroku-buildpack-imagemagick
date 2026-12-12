@@ -60,14 +60,36 @@ fi
 
 echo "-----> Writing policy file"
 mkdir -p $INSTALL_DIR/etc/ImageMagick
+# ImageMagick 7.0.5 matches coder policies against the module name, and the
+# HTTP, HTTPS, FTP and FILE coders all live in the URL module, so URL must be
+# denied for those coders to be blocked. Delegate policies match the decode
+# name exactly as ReadImage passes it (upper case) and are case sensitive.
 cat > $INSTALL_DIR/policy.xml <<EOF
 <policymap>
   <policy domain="coder" rights="none" pattern="EPHEMERAL" />
+  <policy domain="coder" rights="none" pattern="URL" />
   <policy domain="coder" rights="none" pattern="HTTPS" />
+  <policy domain="coder" rights="none" pattern="HTTP" />
+  <policy domain="coder" rights="none" pattern="FTP" />
   <policy domain="coder" rights="none" pattern="MVG" />
   <policy domain="coder" rights="none" pattern="MSL" />
+  <policy domain="delegate" rights="none" pattern="HTTPS" />
+  <policy domain="delegate" rights="none" pattern="https" />
 </policymap>
 EOF
+
+echo "-----> Writing delegates file"
+# The https delegate shells out to curl with the image filename substituted
+# into the command line. Drop it, and install the result on
+# MAGICK_CONFIGURE_PATH: if no delegates.xml is found at runtime ImageMagick
+# falls back to a built-in map that still contains it.
+DELEGATES_FILE=$(ls $INSTALL_DIR/etc/ImageMagick-*/delegates.xml 2>/dev/null | head -n 1)
+if [ -n "$DELEGATES_FILE" ]; then
+  sed -i -E '/<delegate[^>]*decode="(https?|ftp)"/Id' "$DELEGATES_FILE"
+  cp "$DELEGATES_FILE" $INSTALL_DIR/delegates.xml
+else
+  echo "Warning: delegates.xml not found under $INSTALL_DIR/etc" | indent
+fi
 
 echo "-----> Writing config file"
 cat > $INSTALL_DIR/magic.xml <<EOF
