@@ -82,7 +82,27 @@ echo "-----> Updating environment variables"
 PROFILE_PATH="$BUILD_DIR/.profile.d/imagemagick.sh"
 ACTUAL_INSTALL_PATH="$HOME/vendor/imagemagick"
 mkdir -p $(dirname $PROFILE_PATH)
-echo "export PATH=$ACTUAL_INSTALL_PATH/bin:\$PATH" >> $PROFILE_PATH
-echo "export LD_LIBRARY_PATH=$ACTUAL_INSTALL_PATH/lib:\$LD_LIBRARY_PATH:/usr/local/lib" >> $PROFILE_PATH
-echo "export MAGICK_CONFIGURE_PATH=$ACTUAL_INSTALL_PATH" >> $PROFILE_PATH
+{
+  printf "imagemagick_home='%s'\n" "$ACTUAL_INSTALL_PATH"
+  # An empty or relative entry in LD_LIBRARY_PATH makes the dynamic linker
+  # search the process working directory, so only absolute entries are kept.
+  cat <<'EOF'
+export PATH="$imagemagick_home/bin${PATH:+:$PATH}"
+imagemagick_ld_path="$imagemagick_home/lib"
+imagemagick_rest="${LD_LIBRARY_PATH-}"
+while [ -n "$imagemagick_rest" ]; do
+  imagemagick_entry="${imagemagick_rest%%:*}"
+  case "$imagemagick_rest" in
+    *:*) imagemagick_rest="${imagemagick_rest#*:}" ;;
+    *) imagemagick_rest="" ;;
+  esac
+  case "$imagemagick_entry" in
+    /*) imagemagick_ld_path="$imagemagick_ld_path:$imagemagick_entry" ;;
+  esac
+done
+export LD_LIBRARY_PATH="$imagemagick_ld_path:/usr/local/lib"
+export MAGICK_CONFIGURE_PATH="$imagemagick_home"
+unset imagemagick_home imagemagick_ld_path imagemagick_rest imagemagick_entry
+EOF
+} >> "$PROFILE_PATH"
 echo "-----> Done updating environment variables. All set for ImageMagick."
