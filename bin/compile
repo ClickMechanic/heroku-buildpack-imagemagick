@@ -11,7 +11,9 @@ CACHE_DIR=$2
 VENDOR_DIR="$BUILD_DIR/vendor"
 INSTALL_DIR="$VENDOR_DIR/imagemagick"
 IMAGE_MAGICK_VERSION="${IMAGE_MAGICK_VERSION:-7.0.5-10}"
-CACHE_FILE="$CACHE_DIR/imagemagick-$IMAGE_MAGICK_VERSION.tar.gz"
+# Bump when the build changes so cached installs from older builds are rebuilt.
+BUILD_REVISION="xbm-hex-init"
+CACHE_FILE="$CACHE_DIR/imagemagick-$IMAGE_MAGICK_VERSION-$BUILD_REVISION.tar.gz"
 
 if [ ! -f $CACHE_FILE ]; then
   # install imagemagick
@@ -29,6 +31,18 @@ if [ ! -f $CACHE_FILE ]; then
     exit 1;
   fi
   tar xvf $BUILD_DIR/$IMAGE_MAGICK_FILE | indent
+
+  echo "-----> Patching ImageMagick XBM reader"
+  # Older XBM readers leave most of hex_digits uninitialized and fold the
+  # leftover stack values into pixels; mark every non-hex character as -1.
+  XBM_CODER="$IMAGE_MAGICK_DIR/coders/xbm.c"
+  if ! grep -q "memset(hex_digits" $XBM_CODER; then
+    if ! grep -q "hex_digits\[(int) '0'\]=0;" $XBM_CODER; then
+      echo "Error: Unable to patch $XBM_CODER" | indent
+      exit 1
+    fi
+    sed -i "s/^\( *\)hex_digits\[(int) '0'\]=0;/\1(void) memset(hex_digits,0xff,sizeof(hex_digits));\n&/" $XBM_CODER
+  fi
 
   echo "-----> Building ImageMagick"
   cd $IMAGE_MAGICK_DIR
@@ -66,6 +80,7 @@ cat > $INSTALL_DIR/policy.xml <<EOF
   <policy domain="coder" rights="none" pattern="HTTPS" />
   <policy domain="coder" rights="none" pattern="MVG" />
   <policy domain="coder" rights="none" pattern="MSL" />
+  <policy domain="coder" rights="none" pattern="XBM" />
 </policymap>
 EOF
 
